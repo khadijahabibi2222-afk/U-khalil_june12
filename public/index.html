@@ -3588,6 +3588,11 @@ function printTxFiltered(){
     .inc{color:#16a34a;font-weight:700} .exp{color:#dc2626;font-weight:700}
     .summary{margin-top:12px;display:flex;gap:20px;font-size:12px;font-weight:700}
     .s-inc{color:#16a34a} .s-exp{color:#dc2626} .s-net{color:#1e3a5f}
+    .sig-section{display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px;margin-top:40px;padding-top:16px;border-top:2px solid #e2e8f0}
+    .sig-box{text-align:center}
+    .sig-title{font-size:12px;font-weight:800;color:#1e3a5f;margin-bottom:4px}
+    .sig-space{height:52px;border-bottom:1.5px solid #334155;margin:0 10px}
+    .sig-line-bottom{font-size:10px;color:#64748b;margin-top:5px}
     @media print{button{display:none}}
   </style></head><body>
   <h2>📊 گزارش ${typeName}</h2>
@@ -3604,6 +3609,25 @@ function printTxFiltered(){
     <span class="s-exp">❌ مجموع مصارف: ${AFN(totalExp)}</span>
     <span class="s-net">📊 خالص: ${AFN(totalInc-totalExp)}</span>
   </div>
+
+  <div class="sig-section">
+    <div class="sig-box">
+      <div class="sig-title">مسؤل مالی</div>
+      <div class="sig-space"></div>
+      <div class="sig-line-bottom">نام و امضا</div>
+    </div>
+    <div class="sig-box">
+      <div class="sig-title">مسؤل اداری</div>
+      <div class="sig-space"></div>
+      <div class="sig-line-bottom">نام و امضا</div>
+    </div>
+    <div class="sig-box">
+      <div class="sig-title">تهیه کننده</div>
+      <div class="sig-space"></div>
+      <div class="sig-line-bottom">نام و امضا</div>
+    </div>
+  </div>
+
   <script>window.onload=()=>window.print()<\/script>
   </body></html>`);
   w.document.close();
