@@ -504,6 +504,14 @@
         💡 اکونت‌های نقدی محل نگهداری پول موسسه هستند (صندوق نقدی، حساب بانکی، موبایل‌پول و ...). هر عواید یا مصرف باید از یک اکونت نقدی انجام شود.
       </div>
       <div class="stat-grid" id="ca-stats" style="margin-bottom:18px"></div>
+      <div class="filter-bar no-print" style="flex-wrap:wrap">
+        <select id="ca-cat" onchange="onCoaCategoryChange('ca',renderCashAccounts)"><option value="">همه کتگوری‌ها</option></select>
+        <select id="ca-main" onchange="onCoaMainChange('ca',renderCashAccounts)"><option value="">همه حساب‌های اصلی</option></select>
+        <select id="ca-sub" onchange="renderCashAccounts()"><option value="">همه زیرحساب‌ها</option></select>
+        <input type="text" id="ca-search" placeholder="جستجو در نام اکونت یا کد..." oninput="debounce(renderCashAccounts,300)()">
+        <button class="btn btn-ghost" style="font-size:11px;padding:6px 10px" onclick="resetCoaFilter('ca',renderCashAccounts)">↺ پاک کردن فیلتر</button>
+      </div>
+      <div id="ca-filter-result-count" style="font-size:11px;color:var(--text3);margin-bottom:8px"></div>
       <div class="table-wrap"><table id="ca-table"></table></div>
     </div>
 
@@ -624,6 +632,14 @@
         </label>
         <span class="chip r" id="txExp">مصارف: ۰ ؋</span>
       </div>
+      <div class="filter-bar no-print" style="flex-wrap:wrap">
+        <select id="tx-cat" onchange="onCoaCategoryChange('tx',renderTransactions)"><option value="">همه کتگوری‌ها</option></select>
+        <select id="tx-main" onchange="onCoaMainChange('tx',renderTransactions)"><option value="">همه حساب‌های اصلی</option></select>
+        <select id="tx-sub" onchange="renderTransactions()"><option value="">همه زیرحساب‌ها</option></select>
+        <input type="text" id="tx-search" placeholder="جستجو در نام یا کد قلم مصرف..." oninput="debounce(renderTransactions,300)()">
+        <button class="btn btn-ghost" style="font-size:11px;padding:6px 10px" onclick="resetCoaFilter('tx',renderTransactions)">↺ پاک کردن فیلتر</button>
+      </div>
+      <div id="tx-filter-result-count" style="font-size:11px;color:var(--text3);margin-bottom:8px"></div>
       <div id="tx-total-bar" style="margin-bottom:12px;cursor:pointer" onclick="toggleTxDetail()"></div>
       <div id="tx-detail-panel" style="display:none;margin-bottom:12px"></div>
       <div class="table-wrap"><table id="transactions-table"></table></div>
@@ -3530,17 +3546,30 @@ function populateAS(sid, forProjectId){
   if(v)s.value=v;
 }
 function renderTransactions(){
+  const _txCatSel=document.getElementById('tx-cat');
+  if(_txCatSel&&_txCatSel.options.length<=1)populateCoaCategorySelect('tx-cat','Expense');
   const tf='expense'; // فقط مصارف نمایش داده شود
   const pf=document.getElementById('txProject').value;
   const s=(document.getElementById('txSearch').value||'').toLowerCase();
+  const {cat,main,sub}=getCoaFilterIds('tx');
+  const coaSearchTxt=(document.getElementById('tx-search')?.value||'').toLowerCase().trim();
   const fl=DB.transactions.filter(t=>{
     if(tf && t.type!==tf) return false;
     if(pf==='__general__' && t.projectId) return false;
     if(pf==='__allprojects__' && !t.projectId) return false;
     if(pf && pf!=='__general__' && pf!=='__allprojects__' && t.projectId!=pf) return false;
     if(s && !(t.description||'').toLowerCase().includes(s) && !(t.ref||'').includes(s)) return false;
+    if((cat||main||sub) && !coaMatchFilter(t.accountId,cat,main,sub)) return false;
+    if(coaSearchTxt){
+      const path=coaPath(t.accountId).toLowerCase();
+      const acc=DB.accounts.find(a=>a.id===t.accountId);
+      const hay=((acc?.code||'')+' '+(acc?.name||t.accountName||'')+' '+path).toLowerCase();
+      if(!hay.includes(coaSearchTxt)) return false;
+    }
     return true;
   });
+  const cntEl=document.getElementById('tx-filter-result-count');
+  if(cntEl) cntEl.textContent=(cat||main||sub||coaSearchTxt)?`نتیجه فیلتر: ${fl.length} از ${DB.transactions.filter(t=>t.type==='expense').length} مصرف`:'';
   const txExpEl=document.getElementById('txExp');if(txExpEl)txExpEl.textContent='مجموع مصارف: '+AFN(fl.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0));
   renderTxTotalBar(fl);
   document.getElementById('transactions-table').innerHTML=`<thead><tr><th>تاریخ</th><th>قلم مصرف</th><th>توضیحات</th><th>💳 اکونت نقدی</th><th>پروژه</th><th>مبلغ</th><th>مرجع</th><th></th></tr></thead><tbody>${
@@ -3549,13 +3578,14 @@ function renderTransactions(){
       const _txShown=Math.min(PAGE_SIZE*_txPage,_txRev.length);
       const _txSlice=_txRev.slice(0,_txShown);
       const _txMore=_txRev.length-_txShown;
-      if(fl.length===0)return`<tr><td colspan="8" style="text-align:center;color:var(--text3);padding:32px">هیچ مصرفی ثبت نشده</td></tr>`;
+      if(fl.length===0)return`<tr><td colspan="8" style="text-align:center;color:var(--text3);padding:32px">${(cat||main||sub||coaSearchTxt)?'هیچ مصرفی مطابق فیلتر یافت نشد':'هیچ مصرفی ثبت نشده'}</td></tr>`;
       return _txSlice.map(t=>{
         const ca=DB.cashAccounts?DB.cashAccounts.find(c=>c.id===t.cashAccountId):null;
         const caDisplay=ca?(CA_ICONS[ca.type]+' '+ca.name):(t.cashAccountName||'—');
         const pr=t.projectId?DB.projects.find(p=>p.id===t.projectId):null;
         const accName=t.accountName||(t.accountId?DB.accounts.find(a=>a.id===t.accountId)?.name:'')||'—';
-        return`<tr><td style="font-size:12px">${t.date}</td><td><span style="background:#fee2e2;color:#991b1b;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700">${accName}</span></td><td style="font-size:12px;max-width:150px;color:var(--text2)">${t.description||'—'}</td><td style="font-size:12px;color:var(--blue)">${caDisplay}</td><td style="font-size:12px;color:var(--text2)">${pr?'<span style="background:#dbeafe;color:var(--blue);border-radius:5px;padding:1px 7px;font-size:11px">'+pr.name+'</span>':'<span style="color:var(--text3)">عمومی</span>'}</td><td style="font-weight:800;color:var(--red)">${AFN(t.amount)}</td><td style="font-size:12px;color:var(--text3)">${t.ref||'—'}</td><td style="white-space:nowrap"><button class="btn-sm edit" onclick="editTx(${t.id})">✏️</button> <button class="btn-sm del" onclick="delTx(${t.id})">حذف</button></td></tr>`;
+        const coaBreadcrumb=t.accountId?`<div style="font-size:9.5px;color:#7c3aed;margin-top:3px">📂 ${coaPath(t.accountId)}</div>`:'';
+        return`<tr><td style="font-size:12px">${t.date}</td><td><span style="background:#fee2e2;color:#991b1b;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700">${accName}</span>${coaBreadcrumb}</td><td style="font-size:12px;max-width:150px;color:var(--text2)">${t.description||'—'}</td><td style="font-size:12px;color:var(--blue)">${caDisplay}</td><td style="font-size:12px;color:var(--text2)">${pr?'<span style="background:#dbeafe;color:var(--blue);border-radius:5px;padding:1px 7px;font-size:11px">'+pr.name+'</span>':'<span style="color:var(--text3)">عمومی</span>'}</td><td style="font-weight:800;color:var(--red)">${AFN(t.amount)}</td><td style="font-size:12px;color:var(--text3)">${t.ref||'—'}</td><td style="white-space:nowrap"><button class="btn-sm edit" onclick="editTx(${t.id})">✏️</button> <button class="btn-sm del" onclick="delTx(${t.id})">حذف</button></td></tr>`;
       }).join('')+(_txMore>0?`<tr class="no-print"><td colspan="8" style="text-align:center;padding:12px"><button class="btn btn-ghost" style="font-size:12px" onclick="_txPage++;renderTransactions()">⬇️ نمایش ${Math.min(_txMore,PAGE_SIZE)} مورد بیشتر (${_txMore} باقی)</button></td></tr>`:'');
     })()}</tbody>`;
 }
@@ -3622,7 +3652,7 @@ function printTxFiltered(){
       <div class="sig-line-bottom">نام و امضا</div>
     </div>
     <div class="sig-box">
-      <div class="sig-title">تهیه کننده</div>
+      <div class="sig-title">مدیر موسسه</div>
       <div class="sig-space"></div>
       <div class="sig-line-bottom">نام و امضا</div>
     </div>
@@ -6212,6 +6242,86 @@ function printFullBS(){
 const CA_ICONS={cash:'💵',bank:'🏦',mobile:'📱',other:'📦'};
 const CA_LABELS={cash:'پول نقد',bank:'حساب بانکی',mobile:'موبایل‌پول',other:'سایر'};
 
+/* ══════════════════════════════════════════════════════
+   Chart of Accounts — هسته مشترک فیلتر/جستجوی درختی
+   استفاده در: اکونت‌های نقدی + مصارف
+══════════════════════════════════════════════════════ */
+function coaRoot(type){return DB.accounts.find(a=>a.type===type&&a.parentId===null);}
+function coaChildren(parentId){return DB.accounts.filter(a=>a.parentId===parentId).sort((a,b)=>(a.code||'').localeCompare(b.code||''));}
+function coaIsDescendant(accId,ancestorId){
+  if(!accId||!ancestorId)return false;
+  let cur=DB.accounts.find(a=>a.id===accId);
+  let guard=0;
+  while(cur&&guard++<20){
+    if(cur.id===ancestorId)return true;
+    cur=cur.parentId?DB.accounts.find(a=>a.id===cur.parentId):null;
+  }
+  return false;
+}
+function coaMatchFilter(accId,catId,mainId,subId){
+  if(subId) return accId===subId;
+  if(mainId) return accId===mainId||coaIsDescendant(accId,mainId);
+  if(catId) return accId===catId||coaIsDescendant(accId,catId);
+  return true;
+}
+// مسیر کامل درختی یک حساب — مثال: «مصارف ▸ مصارف اداری ▸ آب و برق»
+function coaPath(accId){
+  if(!accId)return'';
+  const chain=[];let cur=DB.accounts.find(a=>a.id===accId);let guard=0;
+  while(cur&&guard++<20){chain.unshift(cur.name);cur=cur.parentId?DB.accounts.find(a=>a.id===cur.parentId):null;}
+  return chain.join(' ▸ ');
+}
+// تخمین حساب COA مرتبط برای اکونت نقدی که هنوز لینک نشده (بر اساس نوع)
+function coaInferForCashAccount(ca){
+  if(!ca)return null;
+  if(ca.coaAccountId)return ca.coaAccountId;
+  const assetRoot=coaRoot('Asset');if(!assetRoot)return null;
+  const cats=coaChildren(assetRoot.id);
+  if(ca.type==='bank'){const c=cats.find(c=>c.name.includes('بانک'));return c?c.id:null;}
+  if(ca.type==='cash'){const c=cats.find(c=>c.name.includes('نقد'));return c?c.id:null;}
+  return null;
+}
+// پر کردن یک select با ریشه‌های کتگوری (سطح اول زیر نوع مشخص‌شده)
+function populateCoaCategorySelect(selId,rootType){
+  const sel=document.getElementById(selId);if(!sel)return;
+  const root=coaRoot(rootType);
+  const keep=sel.value;
+  sel.innerHTML='<option value="">همه کتگوری‌ها</option>'+(root?coaChildren(root.id).map(a=>`<option value="${a.id}">${a.code} — ${a.name}</option>`).join(''):'');
+  if(keep)sel.value=keep;
+}
+// رویداد تغییر کتگوری → بازسازی «حساب اصلی»
+function onCoaCategoryChange(prefix,renderFn){
+  const catId=parseInt(document.getElementById(prefix+'-cat')?.value)||null;
+  const mainSel=document.getElementById(prefix+'-main');
+  const subSel=document.getElementById(prefix+'-sub');
+  if(mainSel)mainSel.innerHTML='<option value="">همه حساب‌های اصلی</option>'+(catId?coaChildren(catId).map(a=>`<option value="${a.id}">${a.code} — ${a.name}</option>`).join(''):'');
+  if(subSel)subSel.innerHTML='<option value="">همه زیرحساب‌ها</option>';
+  if(mainSel)mainSel.value='';if(subSel)subSel.value='';
+  renderFn();
+}
+// رویداد تغییر حساب اصلی → بازسازی «زیرحساب»
+function onCoaMainChange(prefix,renderFn){
+  const mainId=parseInt(document.getElementById(prefix+'-main')?.value)||null;
+  const subSel=document.getElementById(prefix+'-sub');
+  if(subSel)subSel.innerHTML='<option value="">همه زیرحساب‌ها</option>'+(mainId?coaChildren(mainId).map(a=>`<option value="${a.id}">${a.code} — ${a.name}</option>`).join(''):'');
+  if(subSel)subSel.value='';
+  renderFn();
+}
+function getCoaFilterIds(prefix){
+  return{
+    cat:parseInt(document.getElementById(prefix+'-cat')?.value)||null,
+    main:parseInt(document.getElementById(prefix+'-main')?.value)||null,
+    sub:parseInt(document.getElementById(prefix+'-sub')?.value)||null
+  };
+}
+function resetCoaFilter(prefix,renderFn){
+  ['cat','main','sub'].forEach(k=>{const el=document.getElementById(prefix+'-'+k);if(el)el.value='';});
+  const mainSel=document.getElementById(prefix+'-main');if(mainSel)mainSel.innerHTML='<option value="">همه حساب‌های اصلی</option>';
+  const subSel=document.getElementById(prefix+'-sub');if(subSel)subSel.innerHTML='<option value="">همه زیرحساب‌ها</option>';
+  const s=document.getElementById(prefix+'-search');if(s)s.value='';
+  renderFn();
+}
+
 function ensureCashAccounts(){if(!DB.cashAccounts)DB.cashAccounts=[];if(!DB.nid.cashAccount)DB.nid.cashAccount=1;}
 
 function hasCashAccount(){ensureCashAccounts();return DB.cashAccounts.length>0;}
@@ -6381,6 +6491,8 @@ function printDonorReport(){
 function renderCashAccounts(){
   ensureCashAccounts();
   const projAccIds=getProjectAccountIds();
+  const _caCatSel=document.getElementById('ca-cat');
+  if(_caCatSel&&_caCatSel.options.length<=1)populateCoaCategorySelect('ca-cat','Asset');
   // Stats
   const total=DB.cashAccounts.reduce((s,ca)=>s+getCashAccountBalance(ca.id),0);
   const generalTotal=DB.cashAccounts.filter(ca=>!projAccIds.has(ca.id)).reduce((s,ca)=>s+getCashAccountBalance(ca.id),0);
@@ -6414,6 +6526,21 @@ function renderCashAccounts(){
         <div style="font-size:11px;color:var(--text3)">${projAccs.length} اکونت اختصاصی</div>
       </div>`:''}`;
   }
+  // ── فیلتر بر اساس Chart of Accounts + جستجو ──
+  const {cat,main,sub}=getCoaFilterIds('ca');
+  const searchTxt=(document.getElementById('ca-search')?.value||'').toLowerCase().trim();
+  const filteredAccounts=DB.cashAccounts.filter(ca=>{
+    const linkedAccId=coaInferForCashAccount(ca);
+    if((cat||main||sub) && !coaMatchFilter(linkedAccId,cat,main,sub)) return false;
+    if(searchTxt){
+      const path=coaPath(linkedAccId).toLowerCase();
+      const hay=(ca.name+' '+(ca.accountNumber||'')+' '+path).toLowerCase();
+      if(!hay.includes(searchTxt)) return false;
+    }
+    return true;
+  });
+  const cntEl=document.getElementById('ca-filter-result-count');
+  if(cntEl) cntEl.textContent=(cat||main||sub||searchTxt)?`نتیجه فیلتر: ${filteredAccounts.length} از ${DB.cashAccounts.length} اکونت`:'';
   // Table
   const tbl=document.getElementById('ca-table');if(!tbl)return;
   if(!DB.cashAccounts.length){
@@ -6425,17 +6552,23 @@ function renderCashAccounts(){
     </td></tr></tbody>`;
     return;
   }
+  if(!filteredAccounts.length){
+    tbl.innerHTML=`<thead><tr><th>نوع / درجه</th><th>نام اکونت</th><th>بیلانس باز</th><th>جمع دریافتی</th><th>جمع مصرف</th><th>موجودی فعلی</th><th>عملیات</th></tr></thead><tbody><tr><td colspan="7" style="text-align:center;padding:32px;color:var(--text3)">هیچ اکونتی مطابق فیلتر یافت نشد</td></tr></tbody>`;
+    return;
+  }
   tbl.innerHTML=`<thead><tr><th>نوع / درجه</th><th>نام اکونت</th><th>بیلانس باز</th><th>جمع دریافتی</th><th>جمع مصرف</th><th>موجودی فعلی</th><th>عملیات</th></tr></thead><tbody>${
-    DB.cashAccounts.map(ca=>{
+    filteredAccounts.map(ca=>{
       const bal=getCashAccountBalance(ca.id);
       const inc=DB.transactions.filter(t=>t.cashAccountId===ca.id&&t.type==='income').reduce((s,t)=>s+t.amount,0)
         +DB.donations.filter(d=>d.cashAccountId===ca.id).reduce((s,d)=>s+d.amount,0)
         +(DB.sponsorPayments||[]).filter(p=>p.cashAccountId===ca.id).reduce((s,p)=>s+p.amount,0);
       const exp=DB.transactions.filter(t=>t.cashAccountId===ca.id&&t.type==='expense').reduce((s,t)=>s+t.amount,0);
       const linkedProj=(DB.projects||[]).find(p=>p.cashAccountId===ca.id);
+      const linkedAccId=coaInferForCashAccount(ca);
+      const coaBreadcrumb=linkedAccId?`<div style="font-size:10px;color:#7c3aed;margin-top:2px">📂 ${coaPath(linkedAccId)}</div>`:'';
       return`<tr${linkedProj?' style="background:#f5f3ff"':''}>
         <td><span style="background:var(--blue-l);color:var(--blue);border-radius:8px;padding:3px 10px;font-size:12px;font-weight:700">${CA_ICONS[ca.type]} ${CA_LABELS[ca.type]}</span><br><span style="font-size:10px;padding:2px 8px;border-radius:6px;font-weight:700;${ca.accountCategory==='secondary'?'background:#f1f5f9;color:#64748b':'background:#dcfce7;color:#166534'}">${ca.accountCategory==='secondary'?'🔹 فرعی':'⭐ اصلی'}</span>${linkedProj?`<br><span style="font-size:10px;padding:2px 8px;border-radius:6px;font-weight:700;background:#ede9fe;color:#7c3aed">🔒 اختصاصی: ${linkedProj.name}</span>`:''}</td>
-        <td><div style="font-weight:800;font-size:14px">${ca.name}</div>${ca.accountNumber?`<div style="font-size:11px;color:var(--text3);font-family:monospace">${ca.accountNumber}</div>`:''}${ca.notes?`<div style="font-size:11px;color:var(--text2)">${ca.notes}</div>`:''}</td>
+        <td><div style="font-weight:800;font-size:14px">${ca.name}</div>${ca.accountNumber?`<div style="font-size:11px;color:var(--text3);font-family:monospace">${ca.accountNumber}</div>`:''}${ca.notes?`<div style="font-size:11px;color:var(--text2)">${ca.notes}</div>`:''}${coaBreadcrumb}</td>
         <td style="color:var(--text2);font-weight:600">${AFN(ca.openingBalance||0)}</td>
         <td style="color:var(--green);font-weight:700">${AFN(inc)}</td>
         <td style="color:var(--red);font-weight:700">${AFN(exp)}</td>
@@ -6587,6 +6720,19 @@ function openCashAccountModal(id){
   ensureCashAccounts();
   document.getElementById('ca-modal-title').textContent=id?'✏️ ویرایش اکونت':'💳 اکونت نقدی جدید';
   document.getElementById('ca-id').value=id||'';
+  // پر کردن دراپ‌داون ارتباط با چارت اکونت (فقط شاخه دارایی‌های نقدی/بانکی)
+  const coaSel=document.getElementById('ca-coa-link');
+  if(coaSel){
+    coaSel.innerHTML='<option value="">بدون ارتباط (خودکار بر اساس نوع)</option>';
+    const assetRoot=coaRoot('Asset');
+    if(assetRoot){
+      coaChildren(assetRoot.id).forEach(cat=>{
+        const og=document.createElement('optgroup');og.label=cat.code+' — '+cat.name;
+        coaChildren(cat.id).forEach(leaf=>{const o=document.createElement('option');o.value=leaf.id;o.textContent=leaf.code+' — '+leaf.name;og.appendChild(o);});
+        if(og.children.length)coaSel.appendChild(og);
+      });
+    }
+  }
   if(id){
     const ca=DB.cashAccounts.find(c=>c.id===id);if(!ca)return;
     document.getElementById('ca-name').value=ca.name;
@@ -6595,6 +6741,7 @@ function openCashAccountModal(id){
     document.getElementById('ca-opening-date').value=ca.openingDate||'';
     document.getElementById('ca-number').value=ca.accountNumber||'';
     document.getElementById('ca-notes').value=ca.notes||'';
+    if(coaSel)coaSel.value=ca.coaAccountId||'';
     setCaCategory(ca.accountCategory||'primary');
   }else{
     document.getElementById('ca-name').value='';
@@ -6603,6 +6750,7 @@ function openCashAccountModal(id){
     document.getElementById('ca-opening-date').value=today();
     document.getElementById('ca-number').value='';
     document.getElementById('ca-notes').value='';
+    if(coaSel)coaSel.value='';
     setCaCategory('primary');
   }
   openModal('modal-cashaccount');
@@ -6618,6 +6766,7 @@ function saveCashAccount(){
     name,
     type:document.getElementById('ca-type').value,
     accountCategory:document.getElementById('ca-category').value||'primary',
+    coaAccountId:parseInt(document.getElementById('ca-coa-link')?.value)||null,
     // openingBalance فقط از سند افتتاحیه تنظیم می‌شود — از مودال نمی‌آید
     accountNumber:document.getElementById('ca-number').value.trim(),
     notes:document.getElementById('ca-notes').value.trim()
@@ -7557,6 +7706,12 @@ openIDB()
           <label>📅 تاریخ بیلانس باز</label>
           <input type="date" id="ca-opening-date" readonly style="background:var(--gray-xl);cursor:not-allowed">
         </div>
+      </div>
+      <div class="form-group">
+        <label>📂 ارتباط با چارت اکونت (Chart of Accounts)
+          <span style="font-size:10px;font-weight:400;color:var(--text3)">— اختیاری، برای فیلتر دقیق‌تر</span>
+        </label>
+        <select id="ca-coa-link"><option value="">بدون ارتباط (خودکار بر اساس نوع)</option></select>
       </div>
       <div class="form-group">
         <label>شماره حساب / IBAN (اختیاری)</label>
