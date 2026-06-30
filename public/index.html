@@ -834,6 +834,8 @@
         <button class="tab-btn" onclick="switchReport('income',this)">عواید و مصارف (گزارش)</button>
         <button class="tab-btn" onclick="switchReport('project',this)">گزارش پروژه‌ها</button>
         <button class="tab-btn" onclick="switchReport('donor',this)">تمویل‌کنندگان</button>
+        <button class="tab-btn" onclick="switchReport('trialbalance',this)">⚖️ تراز آزمایشی</button>
+        <button class="tab-btn" onclick="switchReport('ledger',this)">📒 دفتر کل (Dr/Cr)</button>
       </div>
       <div id="report-content"></div>
     </div>
@@ -4396,9 +4398,11 @@ function saveSalaryRecord(){
   if(advDeduct>0)applyAdvanceDeduction(empId,advDeduct);
 
   const emp=DB.employees.find(e=>e.id===empId);
-  // Record expense transaction linked to cash account
+  const salaryAcc=DB.accounts.find(a=>a.code==='5200')||DB.accounts.find(a=>a.name==='معاشات و مزایا');
+  // Record expense transaction linked to cash account + COA salary account
   DB.transactions.push({
     id:DB.nid.transaction++,date:today(),type:'expense',amount:net,
+    accountId:salaryAcc?.id||null,accountName:salaryAcc?.name||'معاشات و مزایا',
     cashAccountId:parseInt(salCaId),cashAccountName:salCa?.name||'',
     projectId:null,
     ref:`معاش ${month} — ${emp?.name||''}`,
@@ -4486,13 +4490,15 @@ function saveAdvance(){
     status:'pending'
   });
   // Record expense transaction
+  const advSalaryAcc=DB.accounts.find(a=>a.code==='5200')||DB.accounts.find(a=>a.name==='معاشات و مزایا');
   DB.transactions.push({
     id:DB.nid.transaction++,date:document.getElementById('adv-date').value||today(),
     type:'expense',amount,
+    accountId:advSalaryAcc?.id||null,accountName:advSalaryAcc?.name||'معاشات و مزایا',
     cashAccountId:parseInt(advCaId),cashAccountName:advCa?.name||'',
     projectId:null,
     ref:'پیشکی — '+(DB.employees.find(e=>e.id===empId)?.name||''),
-    description:'پرداخت پیشکی به کارمند'
+    description:'پرداخت پیشکی به کارمند',isAdvance:true
   });
   document.getElementById('adv-amount').value='';
   document.getElementById('adv-note').value='';
@@ -4682,6 +4688,49 @@ function renderReport(type){
   else if(type==='income')c.innerHTML=buildIR();
   else if(type==='project')c.innerHTML=buildPR();
   else if(type==='donor')c.innerHTML=buildDR();
+  else if(type==='trialbalance')c.innerHTML=buildTrialBalanceReport();
+  else if(type==='ledger')c.innerHTML=buildLedgerReport();
+}
+/* ── تراز آزمایشی (Trial Balance) ── */
+function buildTrialBalanceReport(){
+  const tb=buildTrialBalance();
+  const rows=tb.rows.filter(r=>Math.abs(r.debit)>0.5||Math.abs(r.credit)>0.5);
+  return`<div class="report-section">
+    <div class="report-section-header rh-b">⚖️ تراز آزمایشی (Trial Balance)</div>
+    <div style="padding:12px 14px;background:${tb.balanced?'var(--green-l)':'var(--red-l)'};border-bottom:1px solid var(--border);font-weight:700;font-size:13px;color:${tb.balanced?'var(--green-d)':'var(--red-d)'}">
+      ${tb.balanced?'✅ تراز است — مجموع بدهکار = مجموع بستانکار':'⚠️ عدم تراز! اختلاف: '+AFN(Math.abs(tb.totalDebit-tb.totalCredit))}
+      <span style="float:left;font-weight:400;font-size:11px;color:var(--text2)">مجموع بدهکار: ${AFN(tb.totalDebit)} | مجموع بستانکار: ${AFN(tb.totalCredit)}</span>
+    </div>
+    <table><thead><tr><th>حساب</th><th>مسیر در چارت اکونت</th><th>بدهکار (Dr)</th><th>بستانکار (Cr)</th><th>مانده</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr><td style="font-weight:700">${r.label}</td><td style="font-size:11px;color:#7c3aed">${r.path}</td><td style="color:var(--green);font-weight:700">${r.debit?AFN(r.debit):'—'}</td><td style="color:var(--red);font-weight:700">${r.credit?AFN(r.credit):'—'}</td><td style="font-weight:800">${AFN(r.balance)} <span style="font-size:10px;color:var(--text3)">(${r.nature==='debit'?'بد':'بس'})</span></td></tr>`).join('')}
+    </tbody><tfoot><tr style="background:var(--navy);color:#fff;font-weight:800"><td colspan="2">مجموع کل</td><td>${AFN(tb.totalDebit)}</td><td>${AFN(tb.totalCredit)}</td><td></td></tr></tfoot></table>
+    ${tb.unbalancedEntries.length?`<div style="padding:10px 14px;background:var(--amber-l);font-size:12px;color:var(--amber)">⚠️ ${tb.unbalancedEntries.length} سند نامتراز یافت شد (نیاز به بازبینی دستی)</div>`:''}
+  </div>`;
+}
+/* ── دفتر کل هر حساب (General Ledger drill-down) ── */
+function buildLedgerReport(){
+  const tb=buildTrialBalance();
+  const accountsWithActivity=tb.rows.filter(r=>Math.abs(r.debit)>0.5||Math.abs(r.credit)>0.5);
+  const sel=document.getElementById('ledger-account-select');
+  const curRef=sel?sel.value:(accountsWithActivity[0]?.ref||'');
+  return`<div class="report-section">
+    <div class="report-section-header rh-b">📒 دفتر کل — هر حساب (Dr/Cr با مانده تدریجی)</div>
+    <div style="padding:12px 14px;border-bottom:1px solid var(--border)">
+      <select id="ledger-account-select" onchange="renderReport('ledger')" style="max-width:420px">
+        ${accountsWithActivity.map(r=>`<option value="${r.ref}" ${r.ref===curRef?'selected':''}>${r.label} — ${r.path}</option>`).join('')}
+      </select>
+    </div>
+    ${curRef?buildLedgerTableForAccount(curRef):'<div style="padding:20px;color:var(--text3)">حسابی انتخاب نشده</div>'}
+  </div>`;
+}
+function buildLedgerTableForAccount(ref){
+  const rows=getLedgerLines(ref);
+  let running=0;const nature=jRefNature(ref);
+  const withRunning=rows.map(r=>{running+=nature==='debit'?(r.debit-r.credit):(r.credit-r.debit);return{...r,running};});
+  const td=rows.reduce((s,r)=>s+r.debit,0),tc=rows.reduce((s,r)=>s+r.credit,0);
+  return`<table><thead><tr><th>تاریخ</th><th>مرجع</th><th>توضیحات</th><th>بدهکار</th><th>بستانکار</th><th>مانده تدریجی</th></tr></thead><tbody>
+    ${withRunning.length?withRunning.map(r=>`<tr><td style="font-size:12px">${r.date||'—'}</td><td style="font-size:11px;color:var(--text3)">${r.ref||'—'}</td><td style="font-size:12px">${r.description||'—'}</td><td style="color:var(--green);font-weight:700">${r.debit?AFN(r.debit):'—'}</td><td style="color:var(--red);font-weight:700">${r.credit?AFN(r.credit):'—'}</td><td style="font-weight:800">${AFN(r.running)}</td></tr>`).join(''):'<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text3)">هیچ حرکتی ثبت نشده</td></tr>'}
+    </tbody><tfoot><tr style="background:var(--gray-xl);font-weight:800"><td colspan="3">مجموع</td><td style="color:var(--green)">${AFN(td)}</td><td style="color:var(--red)">${AFN(tc)}</td><td>${AFN(getLedgerBalance(ref))}</td></tr></tfoot></table>`;
 }
 function renderOpeningBalance(){
   if(!DB.openingBalance)DB.openingBalance={date:'',receivables:0,fixedAssets:0,otherAssets:0,payables:0,loans:0,otherLiabilities:0,capital:0,retainedEarnings:0,capitalCashAccountId:null,notes:''};
@@ -6281,6 +6330,217 @@ function coaInferForCashAccount(ca){
   if(ca.type==='cash'){const c=cats.find(c=>c.name.includes('نقد'));return c?c.id:null;}
   return null;
 }
+
+/* ══════════════════════════════════════════════════════════════════
+   دفتر کل دوطرفه (Unified Double-Entry General Ledger)
+   ──────────────────────────────────────────────────────────────────
+   این لایه از تمام معاملات، کمک‌ها، معاشات، قرض‌ها و انتقالات موجود
+   (که در DB.transactions / donations / sponsorPayments / loans /
+   loanPayments نگهداری می‌شوند) به‌صورت زنده یک «دفتر روزنامه»ی
+   دوطرفه (هر سند = حداقل یک سطر بدهکار + یک سطر بستانکار با مجموع
+   مساوی) می‌سازد. این دفتر منبع واحد برای تراز آزمایشی، دفتر کل هر
+   حساب، و راستی‌آزمایی گزارش‌های مالی است — بدون نیاز به تغییر
+   ساختار ذخیره‌سازی فعلی (بدون ریسک مهاجرت داده).
+══════════════════════════════════════════════════════════════════ */
+
+// مرجع حساب: 'coa:<id>' برای چارت اکونت ، 'cash:<id>' برای اکونت نقدی
+function jCoa(id){return id?('coa:'+id):null;}
+function jCash(id){return id?('cash:'+id):null;}
+function jRefAccount(ref){
+  if(!ref)return null;
+  const p=ref.split(':');return{kind:p[0],id:parseInt(p[1])};
+}
+function jRefLabel(ref){
+  const r=jRefAccount(ref);if(!r)return'—';
+  if(r.kind==='coa'){const a=DB.accounts.find(x=>x.id===r.id);return a?(a.code+' — '+a.name):'—';}
+  if(r.kind==='cash'){const c=DB.cashAccounts.find(x=>x.id===r.id);return c?(CA_ICONS[c.type]+' '+c.name):'—';}
+  return'—';
+}
+function jRefPath(ref){
+  const r=jRefAccount(ref);if(!r)return'';
+  if(r.kind==='coa')return coaPath(r.id);
+  if(r.kind==='cash'){const c=DB.cashAccounts.find(x=>x.id===r.id);if(!c)return'';const linked=coaInferForCashAccount(c);return linked?coaPath(linked)+' ▸ '+c.name:CA_LABELS[c.type]+' ▸ '+c.name;}
+  return'';
+}
+// نرمال بودن نوع حساب (برای علامت تراز در تراز آزمایشی): دارایی/مصرف = مانده بدهکار طبیعی
+function jRefNature(ref){
+  const r=jRefAccount(ref);if(!r)return'debit';
+  if(r.kind==='cash')return'debit';
+  const a=DB.accounts.find(x=>x.id===r.id);
+  if(!a)return'debit';
+  return(a.type==='Asset'||a.type==='Expense')?'debit':'credit';
+}
+// یافتن حساب COA کمکی با کد یا نام (fallback های عمومی)
+function jFallbackExpenseAcc(){return DB.accounts.find(a=>a.code==='5800')||DB.accounts.find(a=>a.type==='Expense'&&a.parentId!==null)||coaRoot('Expense');}
+function jFallbackIncomeAcc(){return DB.accounts.find(a=>a.code==='4300')||DB.accounts.find(a=>a.type==='Income'&&a.parentId!==null)||coaRoot('Income');}
+function jReceivableAcc(){return DB.accounts.find(a=>a.code==='1300')||DB.accounts.find(a=>a.name&&a.name.includes('دریافتنی'));}
+function jPayableLoanAcc(){return DB.accounts.find(a=>a.code==='2100')||DB.accounts.find(a=>a.name&&a.name.includes('قرض حسنه'));}
+function jCapitalAcc(){return DB.accounts.find(a=>a.code==='3100')||DB.accounts.find(a=>a.name&&a.name.includes('سرمایه'));}
+function jDonationIncomeAcc(){return DB.accounts.find(a=>a.code==='4100')||DB.accounts.find(a=>a.name&&a.name.includes('کمک‌های مالی'));}
+function jProjectIncomeAcc(){return DB.accounts.find(a=>a.code==='4200')||DB.accounts.find(a=>a.name&&a.name.includes('کمک‌های پروژه'));}
+function jSponsorIncomeAcc(){return DB.accounts.find(a=>a.name&&a.name.includes('کفالت'))||jDonationIncomeAcc();}
+
+/* ساخت کامل دفتر روزنامه دوطرفه از همه منابع موجود — به‌صورت زنده (derived) */
+function buildJournal(){
+  const J=[]; // هر عضو: {id,date,ref,description,sourceType,sourceId,lines:[{account,debit,credit}]}
+  let jid=1;
+  function push(date,ref,description,sourceType,sourceId,lines){
+    const td=lines.reduce((s,l)=>s+(l.debit||0),0);
+    const tc=lines.reduce((s,l)=>s+(l.credit||0),0);
+    J.push({id:jid++,date,ref,description,sourceType,sourceId,lines,balanced:Math.abs(td-tc)<1});
+  }
+
+  // ── ۱. انتقالات بین اکونت‌ها (transfer pairs) — گروه‌بندی بر اساس ref مشترک ──
+  // توجه: هزینه اداری انتقال (isAdminFee+linkedRef) بخشی از همان مبلغ خروجی است
+  // (نه عاید جدید) و باید در همان سند انتقال به‌عنوان یک مقصد دیگر از همان جریان نقدی لحاظ شود.
+  const usedTxIds=new Set();
+  const transferGroups={};
+  DB.transactions.filter(t=>t.isTransfer).forEach(t=>{(transferGroups[t.ref]=transferGroups[t.ref]||[]).push(t);});
+  Object.entries(transferGroups).forEach(([ref,group])=>{
+    const out=group.find(t=>t.type==='expense');
+    const ins=group.filter(t=>t.type==='income');
+    // فقط زمانی به‌عنوان «انتقال» ثبت می‌شود که هر دو طرف (خروج و ورود) با مرجع یکسان واقعاً موجود باشند؛
+    // در غیر این صورت (مثل خروج یک‌طرفه برای تأمین مالی پروژه) به مرحله ۵ سپرده می‌شود تا با حساب پیش‌فرض، سند متراز بسازد.
+    if(out&&ins.length>0){
+      usedTxIds.add(out.id);
+      const lines=[];
+      ins.forEach(inn=>{usedTxIds.add(inn.id);lines.push({account:jCash(inn.cashAccountId),debit:inn.amount,credit:0});});
+      // هزینه اداری انتقال مرتبط (FEE-ref) — همان جریان نقدی، نه عاید جدید
+      DB.transactions.filter(f=>f.isAdminFee&&f.linkedRef===ref).forEach(f=>{
+        usedTxIds.add(f.id);
+        lines.push({account:jCash(f.cashAccountId),debit:f.amount,credit:0});
+      });
+      lines.push({account:jCash(out.cashAccountId),debit:0,credit:out.amount});
+      push(out.date,ref,out.description||'انتقال بین اکونت‌ها','transfer',out.id,lines);
+    }
+  });
+
+  // ── ۲. قرض حسنه اعطا شده (loan out) — بدهکار دریافتنی‌ها، بستانکار کش ──
+  DB.transactions.filter(t=>t.isLoanOut&&!usedTxIds.has(t.id)).forEach(t=>{
+    usedTxIds.add(t.id);
+    const recv=jReceivableAcc();
+    push(t.date,t.ref,t.description,'loan-out',t.id,[
+      {account:jCoa(recv?.id),debit:t.amount,credit:0},
+      {account:jCash(t.cashAccountId),debit:0,credit:t.amount}
+    ]);
+  });
+  // برگشت قرض حسنه — بدهکار کش، بستانکار دریافتنی‌ها (کاهش دارایی)
+  DB.transactions.filter(t=>t.isLoanReturn&&!usedTxIds.has(t.id)).forEach(t=>{
+    usedTxIds.add(t.id);
+    const recv=jReceivableAcc();
+    push(t.date,t.ref,t.description,'loan-return',t.id,[
+      {account:jCash(t.cashAccountId),debit:t.amount,credit:0},
+      {account:jCoa(recv?.id),debit:0,credit:t.amount}
+    ]);
+  });
+
+  // ── ۳. واریز مستقیم به اکونت (deposit) — بدهکار کش، بستانکار عواید مناسب ──
+  DB.transactions.filter(t=>t.isDeposit&&!usedTxIds.has(t.id)).forEach(t=>{
+    usedTxIds.add(t.id);
+    const incAcc=t.depType==='donor'||t.depType==='sadaqah'||t.depType==='zakat'?jDonationIncomeAcc():jFallbackIncomeAcc();
+    push(t.date,t.ref,t.description,'deposit',t.id,[
+      {account:jCash(t.cashAccountId),debit:t.amount,credit:0},
+      {account:jCoa(incAcc?.id),debit:0,credit:t.amount}
+    ]);
+  });
+
+  // ── ۴. عواید پروژه (project income) — بدهکار کش پروژه، بستانکار کمک‌های پروژه‌ای ──
+  DB.transactions.filter(t=>t.isProjectIncome&&!usedTxIds.has(t.id)).forEach(t=>{
+    usedTxIds.add(t.id);
+    const incAcc=jProjectIncomeAcc();
+    push(t.date,t.ref,t.description,'project-income',t.id,[
+      {account:jCash(t.cashAccountId),debit:t.amount,credit:0},
+      {account:jCoa(incAcc?.id),debit:0,credit:t.amount}
+    ]);
+  });
+
+  // ── ۵. باقی تراکنش‌های عادی (مصرف/عواید دستی، معاش، پیشکی) ──
+  DB.transactions.filter(t=>!usedTxIds.has(t.id)).forEach(t=>{
+    if(t.type==='expense'){
+      const accId=t.accountId||jFallbackExpenseAcc()?.id;
+      push(t.date,t.ref,t.description,'expense',t.id,[
+        {account:jCoa(accId),debit:t.amount,credit:0},
+        {account:jCash(t.cashAccountId),debit:0,credit:t.amount}
+      ]);
+    } else if(t.type==='income'){
+      const accId=t.accountId||jFallbackIncomeAcc()?.id;
+      push(t.date,t.ref,t.description,'income',t.id,[
+        {account:jCash(t.cashAccountId),debit:t.amount,credit:0},
+        {account:jCoa(accId),debit:0,credit:t.amount}
+      ]);
+    }
+  });
+
+  // ── ۶. کمک‌های مالی (DB.donations) — بدهکار کش، بستانکار کمک‌های مالی (مبلغ خالص؛ هزینه اداری در DB.transactions جداگانه ثبت و در مرحله ۵ لحاظ می‌شود) ──
+  (DB.donations||[]).forEach(d=>{
+    const incAcc=jDonationIncomeAcc();
+    push(d.date,'DON-'+d.id,'کمک مالی از: '+(d.donorName||''),'donation',d.id,[
+      {account:jCash(d.cashAccountId),debit:d.amount,credit:0},
+      {account:jCoa(incAcc?.id),debit:0,credit:d.amount}
+    ]);
+  });
+
+  // ── ۷. پرداخت کفیلان (DB.sponsorPayments) — بدهکار کش، بستانکار عواید کفالت (مبلغ خالص؛ هزینه اداری در DB.transactions جداگانه ثبت و در مرحله ۵ لحاظ می‌شود) ──
+  (DB.sponsorPayments||[]).forEach(p=>{
+    const incAcc=jSponsorIncomeAcc();
+    push(p.date,'SP-'+p.id,'پرداخت کفالت — '+(p.note||''),'sponsor',p.id,[
+      {account:jCash(p.cashAccountId),debit:p.amount,credit:0},
+      {account:jCoa(incAcc?.id),debit:0,credit:p.amount}
+    ]);
+  });
+
+  // ── ۸. بیلانس افتتاحیه — بدهکار کش (اکونت انتخابی) + سایر دارایی‌ها، بستانکار سرمایه/بدهی‌ها ──
+  const ob=DB.openingBalance;
+  if(ob&&ob.capitalCashAccountId&&((ob.capital||0)+(ob.retainedEarnings||0))>0){
+    const cap=jCapitalAcc();
+    push(ob.date||'','OB-CAPITAL','سرمایه افتتاحیه موسسه','opening',0,[
+      {account:jCash(ob.capitalCashAccountId),debit:(ob.capital||0)+(ob.retainedEarnings||0),credit:0},
+      {account:jCoa(cap?.id),debit:0,credit:(ob.capital||0)+(ob.retainedEarnings||0)}
+    ]);
+  }
+
+  return J.sort((a,b)=>(a.date||'').localeCompare(b.date||'')||a.id-b.id);
+}
+
+// مانده هر حساب (Dr/Cr) از دفتر روزنامه دوطرفه
+function getLedgerLines(accountRef){
+  const J=buildJournal();
+  const rows=[];
+  J.forEach(entry=>{
+    entry.lines.forEach(l=>{
+      if(l.account===accountRef){
+        rows.push({date:entry.date,ref:entry.ref,description:entry.description,debit:l.debit||0,credit:l.credit||0,entryId:entry.id});
+      }
+    });
+  });
+  return rows;
+}
+function getLedgerBalance(accountRef){
+  const rows=getLedgerLines(accountRef);
+  const td=rows.reduce((s,r)=>s+r.debit,0),tc=rows.reduce((s,r)=>s+r.credit,0);
+  return jRefNature(accountRef)==='debit'?(td-tc):(tc-td);
+}
+// تراز آزمایشی: مجموع همه حساب‌های دارای حرکت
+function buildTrialBalance(){
+  const J=buildJournal();
+  const map={}; // account -> {debit,credit}
+  J.forEach(entry=>entry.lines.forEach(l=>{
+    if(!l.account)return;
+    if(!map[l.account])map[l.account]={debit:0,credit:0};
+    map[l.account].debit+=l.debit||0;
+    map[l.account].credit+=l.credit||0;
+  }));
+  const rows=Object.entries(map).map(([ref,v])=>({
+    ref,label:jRefLabel(ref),path:jRefPath(ref),
+    debit:v.debit,credit:v.credit,
+    balance:jRefNature(ref)==='debit'?(v.debit-v.credit):(v.credit-v.debit),
+    nature:jRefNature(ref)
+  })).sort((a,b)=>a.label.localeCompare(b.label));
+  const totalDebit=rows.reduce((s,r)=>s+r.debit,0);
+  const totalCredit=rows.reduce((s,r)=>s+r.credit,0);
+  return{rows,totalDebit,totalCredit,balanced:Math.abs(totalDebit-totalCredit)<1,unbalancedEntries:J.filter(e=>!e.balanced)};
+}
+
 // پر کردن یک select با ریشه‌های کتگوری (سطح اول زیر نوع مشخص‌شده)
 function populateCoaCategorySelect(selId,rootType){
   const sel=document.getElementById(selId);if(!sel)return;
